@@ -1,0 +1,31 @@
+# Raw data — public and easy to re-fetch, see README "Getting the data"
+data/raw/*.fastq.gz
+data/reference/*.fa
+data/reference/*.gtf
+data/reference/*.bed
+!data/raw/.gitkeep
+!data/reference/.gitkeep
+
+# Large/regenerable pipeline intermediates
+results/align/*.bam
+results/align/*.bam.bai
+results/reference/*.bt2
+results/annotation/*.sorted.narrowPeak
+results/annotation/genes.sorted.bed
+results/qc/multiqc_report_data/
+results/qc/fastqc/*.zip
+
+# Snakemake metadata
+.snakemake/
+
+# Logs
+logs/*.log
+logs/**/*.log
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# OS
+.DS_Store

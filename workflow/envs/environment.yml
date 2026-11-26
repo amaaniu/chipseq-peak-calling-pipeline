@@ -1,0 +1,17 @@
+name: chipseq-pipeline
+channels:
+  - bioconda
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - snakemake=9.*
+  - bowtie2=2.5.*
+  - samtools=1.19.*
+  - bedtools=2.31.*
+  - fastqc=0.12.*
+  - multiqc
+  - macs3=3.0.*
+  - pandas
+  - matplotlib
+  - numpy

@@ -1,0 +1,5 @@
+sample	condition	replicate	control
+Spt5_IP_rep1	IP	1	Input_rep1
+Spt5_IP_rep2	IP	2	Input_rep2
+Input_rep1	Input	1	NA
+Input_rep2	Input	2	NA

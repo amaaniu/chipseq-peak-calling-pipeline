@@ -1,0 +1,12 @@
+# Pip fallback if you don't use conda. Bowtie2/samtools/bedtools/FastQC
+# still need to be installed separately (e.g. `apt install bowtie2
+# samtools bedtools fastqc` on Ubuntu, or `brew install` on macOS) —
+# these are compiled tools, not Python packages.
+snakemake>=9.0
+macs3>=3.0
+multiqc
+pandas
+matplotlib
+seaborn
+numpy
+nbformat

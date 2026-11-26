@@ -1,0 +1,35 @@
+# ============================================================
+# ChIP-seq peak calling pipeline — configuration
+# ============================================================
+# Edit this file to point the pipeline at a different dataset.
+# Everything downstream (rules, scripts) reads from here — no
+# hard-coded paths or sample names inside the workflow itself.
+
+# Sample sheet: sample name, condition (IP/Input), replicate, matched control
+samples: "config/samples.tsv"
+
+# Reference genome (FASTA) and annotation (GTF) — swap these for
+# GRCh38 + GENCODE to run on human ENCODE data instead of yeast.
+reference:
+  fasta: "data/reference/genome.fa"
+  gtf: "data/reference/genes.gtf"
+  genes_bed: "data/reference/genes.bed"
+  # bowtie2 genome-size flag for MACS3 (-g). yeast genome ≈ 12 Mb.
+  # For human use "hs" (2.7e9); for mouse "mm" (1.87e9).
+  effective_genome_size: "12100000"
+
+raw_dir: "data/raw"
+results_dir: "results"
+log_dir: "logs"
+
+threads:
+  bowtie2: 4
+  samtools: 4
+
+# MACS3 peak-calling parameters
+macs3:
+  qvalue: 0.05
+  format: "BAMPE"   # paired-end BAM
+
+# Minimum MAPQ for filtering aligned reads before peak calling
+min_mapq: 20

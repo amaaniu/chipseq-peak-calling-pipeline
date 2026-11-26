@@ -1,0 +1,278 @@
+"""
+ChIP-seq peak-calling pipeline (paired-end)
+--------------------------------------------
+FASTQ -> FastQC -> Bowtie2 alignment -> filter/sort/dedup BAM
+     -> MACS3 peak calling (IP vs matched Input) -> peak annotation
+     -> reproducibility check between replicates -> MultiQC report
+
+Run with:  snakemake --cores 4 --use-conda -p
+Dry run:   snakemake -n -p
+DAG:       snakemake --dag | dot -Tpng > results/dag.png
+"""
+
+import pandas as pd
+
+configfile: "config/config.yaml"
+
+samples_df = pd.read_csv(config["samples"], sep="\t").set_index("sample", drop=False)
+ALL_SAMPLES = samples_df.index.tolist()
+IP_SAMPLES = samples_df[samples_df["condition"] == "IP"].index.tolist()
+
+RAW = config["raw_dir"]
+RES = config["results_dir"]
+LOG = config["log_dir"]
+
+
+def matched_control(ip_sample):
+    return samples_df.loc[ip_sample, "control"]
+
+
+rule all:
+    input:
+        f"{RES}/qc/multiqc_report.html",
+        expand(f"{RES}/peaks/{{ip}}_peaks.narrowPeak", ip=IP_SAMPLES),
+        expand(f"{RES}/annotation/{{ip}}_peaks.annotated.tsv", ip=IP_SAMPLES),
+        f"{RES}/reproducibility/replicate_peak_overlap.tsv",
+        f"{RES}/summary/peak_summary.tsv",
+        f"{RES}/summary/peak_summary.png",
+
+
+# ------------------------------------------------------------------
+# 1. Raw read QC
+# ------------------------------------------------------------------
+rule fastqc:
+    input:
+        r1=f"{RAW}/{{sample}}_R1.fastq.gz",
+        r2=f"{RAW}/{{sample}}_R2.fastq.gz",
+    output:
+        html1=f"{RES}/qc/fastqc/{{sample}}_R1_fastqc.html",
+        html2=f"{RES}/qc/fastqc/{{sample}}_R2_fastqc.html",
+    log:
+        f"{LOG}/fastqc/{{sample}}.log",
+    shell:
+        """
+        mkdir -p {RES}/qc/fastqc logs/fastqc
+        fastqc -o {RES}/qc/fastqc {input.r1} {input.r2} > {log} 2>&1
+        """
+
+
+# ------------------------------------------------------------------
+# 2. Build the Bowtie2 index once
+# ------------------------------------------------------------------
+rule bowtie2_index:
+    input:
+        fasta=config["reference"]["fasta"],
+    output:
+        touch(f"{RES}/reference/bt2_index.done"),
+    params:
+        prefix=f"{RES}/reference/genome",
+    log:
+        f"{LOG}/bowtie2_index.log",
+    threads: config["threads"]["bowtie2"]
+    shell:
+        """
+        mkdir -p {RES}/reference logs
+        bowtie2-build --threads {threads} {input.fasta} {params.prefix} > {log} 2>&1
+        """
+
+
+# ------------------------------------------------------------------
+# 3. Align paired-end reads
+# ------------------------------------------------------------------
+rule align:
+    input:
+        r1=f"{RAW}/{{sample}}_R1.fastq.gz",
+        r2=f"{RAW}/{{sample}}_R2.fastq.gz",
+        idx_done=f"{RES}/reference/bt2_index.done",
+    output:
+        bam=f"{RES}/align/{{sample}}.sorted.bam",
+    params:
+        prefix=f"{RES}/reference/genome",
+    log:
+        f"{LOG}/align/{{sample}}.log",
+    threads: config["threads"]["bowtie2"]
+    shell:
+        """
+        mkdir -p {RES}/align logs/align
+        bowtie2 -p {threads} -x {params.prefix} -1 {input.r1} -2 {input.r2} 2> {log} \
+            | samtools sort -@ {threads} -o {output.bam} -
+        samtools index {output.bam}
+        """
+
+
+# ------------------------------------------------------------------
+# 4. Filter: mapped, properly paired, MAPQ >= threshold, then dedup
+# ------------------------------------------------------------------
+rule filter_dedup:
+    input:
+        bam=f"{RES}/align/{{sample}}.sorted.bam",
+    output:
+        bam=f"{RES}/align/{{sample}}.filtered.dedup.bam",
+        metrics=f"{RES}/align/{{sample}}.dedup_metrics.txt",
+    params:
+        mapq=config["min_mapq"],
+    log:
+        f"{LOG}/filter_dedup/{{sample}}.log",
+    threads: config["threads"]["samtools"]
+    shell:
+        """
+        mkdir -p {RES}/align logs/filter_dedup
+        samtools view -@ {threads} -b -f 2 -q {params.mapq} {input.bam} \
+            > {RES}/align/{wildcards.sample}.filtered.bam 2> {log}
+        samtools sort -@ {threads} -n -o {RES}/align/{wildcards.sample}.nsorted.bam \
+            {RES}/align/{wildcards.sample}.filtered.bam
+        samtools fixmate -@ {threads} -m {RES}/align/{wildcards.sample}.nsorted.bam \
+            {RES}/align/{wildcards.sample}.fixmate.bam
+        samtools sort -@ {threads} -o {RES}/align/{wildcards.sample}.possorted.bam \
+            {RES}/align/{wildcards.sample}.fixmate.bam
+        samtools markdup -@ {threads} -r -s \
+            {RES}/align/{wildcards.sample}.possorted.bam {output.bam} \
+            2> {output.metrics}
+        samtools index {output.bam}
+        rm -f {RES}/align/{wildcards.sample}.filtered.bam \
+              {RES}/align/{wildcards.sample}.nsorted.bam \
+              {RES}/align/{wildcards.sample}.fixmate.bam \
+              {RES}/align/{wildcards.sample}.possorted.bam
+        """
+
+
+# ------------------------------------------------------------------
+# 5. Alignment stats (feeds into MultiQC)
+# ------------------------------------------------------------------
+# NOTE: this runs on the RAW sorted BAM (pre-filter, pre-dedup), so the
+# reported mapping rate reflects actual Bowtie2 alignment performance.
+# Running it on the filtered BAM instead would trivially show 100%,
+# since unmapped reads have already been removed by then.
+rule flagstat:
+    input:
+        bam=f"{RES}/align/{{sample}}.sorted.bam",
+    output:
+        f"{RES}/qc/flagstat/{{sample}}.flagstat.txt",
+    shell:
+        """
+        mkdir -p {RES}/qc/flagstat
+        samtools flagstat {input.bam} > {output}
+        """
+
+
+rule flagstat_filtered:
+    input:
+        bam=f"{RES}/align/{{sample}}.filtered.dedup.bam",
+    output:
+        f"{RES}/qc/flagstat/{{sample}}.filtered.flagstat.txt",
+    shell:
+        """
+        mkdir -p {RES}/qc/flagstat
+        samtools flagstat {input.bam} > {output}
+        """
+
+
+# ------------------------------------------------------------------
+# 6. Peak calling: each IP sample against its matched Input
+# ------------------------------------------------------------------
+rule macs3_callpeak:
+    input:
+        treatment=lambda wc: f"{RES}/align/{wc.ip}.filtered.dedup.bam",
+        control=lambda wc: f"{RES}/align/{matched_control(wc.ip)}.filtered.dedup.bam",
+    output:
+        peaks=f"{RES}/peaks/{{ip}}_peaks.narrowPeak",
+        summits=f"{RES}/peaks/{{ip}}_summits.bed",
+    params:
+        name="{ip}",
+        outdir=f"{RES}/peaks",
+        gsize=config["reference"]["effective_genome_size"],
+        qval=config["macs3"]["qvalue"],
+        fmt=config["macs3"]["format"],
+    log:
+        f"{LOG}/macs3/{{ip}}.log",
+    shell:
+        """
+        mkdir -p {RES}/peaks logs/macs3
+        macs3 callpeak -t {input.treatment} -c {input.control} \
+            -f {params.fmt} -g {params.gsize} -n {params.name} \
+            -q {params.qval} --outdir {params.outdir} > {log} 2>&1
+        """
+
+
+# ------------------------------------------------------------------
+# 7. Annotate peaks to the nearest gene (bedtools closest)
+# ------------------------------------------------------------------
+rule annotate_peaks:
+    input:
+        peaks=f"{RES}/peaks/{{ip}}_peaks.narrowPeak",
+        genes=config["reference"]["genes_bed"],
+    output:
+        f"{RES}/annotation/{{ip}}_peaks.annotated.tsv",
+    log:
+        f"{LOG}/annotate/{{ip}}.log",
+    shell:
+        """
+        mkdir -p {RES}/annotation logs/annotate
+        sort -k1,1 -k2,2n {input.peaks} > {RES}/annotation/{wildcards.ip}.sorted.narrowPeak
+        sort -k1,1 -k2,2n {input.genes} > {RES}/annotation/genes.sorted.bed
+        echo -e "peak_chrom\\tpeak_start\\tpeak_end\\tpeak_name\\tscore\\tstrand\\tsignalValue\\tpValue\\tqValue\\tsummit\\tgene_chrom\\tgene_start\\tgene_end\\tgene_name\\tgene_score\\tgene_strand\\tdistance" \
+            > {output}
+        bedtools closest -a {RES}/annotation/{wildcards.ip}.sorted.narrowPeak \
+            -b {RES}/annotation/genes.sorted.bed -d \
+            >> {output} 2> {log}
+        """
+
+
+# ------------------------------------------------------------------
+# 8. Replicate reproducibility: peak overlap between rep1 and rep2
+# ------------------------------------------------------------------
+rule replicate_overlap:
+    input:
+        peaks=expand(f"{RES}/peaks/{{ip}}_peaks.narrowPeak", ip=IP_SAMPLES),
+    output:
+        f"{RES}/reproducibility/replicate_peak_overlap.tsv",
+    log:
+        f"{LOG}/reproducibility.log",
+    shell:
+        """
+        mkdir -p {RES}/reproducibility logs
+        python workflow/scripts/replicate_overlap.py \
+            --peaks {input.peaks} --output {output} > {log} 2>&1
+        """
+
+
+# ------------------------------------------------------------------
+# 9. Summary table + figure across all IP samples
+# ------------------------------------------------------------------
+rule summarize:
+    input:
+        peaks=expand(f"{RES}/peaks/{{ip}}_peaks.narrowPeak", ip=IP_SAMPLES),
+        flagstats=expand(f"{RES}/qc/flagstat/{{sample}}.flagstat.txt", sample=ALL_SAMPLES),
+        filtered_flagstats=expand(f"{RES}/qc/flagstat/{{sample}}.filtered.flagstat.txt", sample=ALL_SAMPLES),
+    output:
+        table=f"{RES}/summary/peak_summary.tsv",
+        figure=f"{RES}/summary/peak_summary.png",
+    log:
+        f"{LOG}/summarize.log",
+    shell:
+        """
+        mkdir -p {RES}/summary logs
+        python workflow/scripts/summarize_results.py \
+            --peaks {input.peaks} --flagstats {input.flagstats} \
+            --filtered-flagstats {input.filtered_flagstats} \
+            --out-table {output.table} --out-figure {output.figure} > {log} 2>&1
+        """
+
+
+# ------------------------------------------------------------------
+# 10. MultiQC aggregates FastQC + flagstat + MACS3 logs
+# ------------------------------------------------------------------
+rule multiqc:
+    input:
+        fastqc=expand(f"{RES}/qc/fastqc/{{sample}}_R1_fastqc.html", sample=ALL_SAMPLES),
+        flagstat=expand(f"{RES}/qc/flagstat/{{sample}}.flagstat.txt", sample=ALL_SAMPLES),
+        filtered_flagstat=expand(f"{RES}/qc/flagstat/{{sample}}.filtered.flagstat.txt", sample=ALL_SAMPLES),
+        peaks=expand(f"{RES}/peaks/{{ip}}_peaks.narrowPeak", ip=IP_SAMPLES),
+    output:
+        f"{RES}/qc/multiqc_report.html",
+    log:
+        f"{LOG}/multiqc.log",
+    shell:
+        """
+        multiqc {RES} logs -o {RES}/qc -n multiqc_report --force > {log} 2>&1
+        """

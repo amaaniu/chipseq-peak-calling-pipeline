@@ -1,0 +1,2 @@
+condition	replicate_A	replicate_B	peaks_A	peaks_B	overlapping_A_in_B	overlap_fraction
+Spt5_IP	Spt5_IP_rep1_peaks.narrowPeak	Spt5_IP_rep2_peaks.narrowPeak	620	637	431	0.695

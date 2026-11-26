@@ -1,0 +1,5 @@
+sample	total_reads	mapped_reads	mapping_rate_pct	n_peaks	median_width_bp	median_qvalue_-log10	reads_after_filter_dedup	pct_retained_after_filter_dedup
+Spt5_IP_rep1	200000	193579	96.79	620.0	345.0	6.31	176436	88.22
+Spt5_IP_rep2	200000	195507	97.75	637.0	391.0	5.98	180250	90.12
+Input_rep1	200000	188469	94.23				164686	82.34
+Input_rep2	200000	192800	96.4				170590	85.3
