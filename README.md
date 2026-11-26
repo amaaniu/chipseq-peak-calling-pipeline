@@ -12,7 +12,7 @@ how to point it at a human histone ChIP-seq dataset instead.
 
 ## Why this project
 
-Built to fill a specific gap: my [MSc dissertation](https://github.com/[your-username]/[dissertation-repo])
+Built to fill a specific gap: my [MSc dissertation](https://github.com/amaaniu/BIO702P-Research-Project)
 covered long-read scRNA-seq, and an earlier project covered NGS variant
 calling with Snakemake/GATK — but neither touched ChIP-seq or peak calling,
 which show up constantly in bioinformatics job specs for roles working on
@@ -109,8 +109,8 @@ and are included so the results are visible without re-running anything.
 ## Running it
 
 ```bash
-git clone https://github.com/[your-username]/chipseq-peak-calling.git
-cd chipseq-peak-calling
+git clone https://github.com/amaaniu/chipseq-peak-calling-pipeline.git
+cd chipseq-peak-calling-pipeline
 
 conda env create -f workflow/envs/environment.yml
 conda activate chipseq-pipeline
